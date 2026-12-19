@@ -35,6 +35,11 @@ class DNSServer
         {
             udp = new UdpClient(new IPEndPoint(IPAddress.Parse(ip), port));
         }
+        catch (FormatException)
+        {
+            Console.WriteLine("Gecersiz IP adresi: " + ip);
+            return;
+        }
         catch (SocketException ex)
         {
             Console.WriteLine("Port acilamadi: " + ex.Message);
@@ -61,15 +66,26 @@ class DNSServer
 
                 HandlePacket(data, remote);
             }
-            catch (SocketException)
-            {
-                // Paket alinirken hata olursa dongu devam etsin
-            }
             catch (ObjectDisposedException)
             {
                 break;
             }
+            catch (SocketException)
+            {
+                // Paket alinirken hata olursa dongu devam etsin
+            }
+            catch (Exception ex)
+            {
+                // Beklenmeyen hata thread'i oldurmesin
+                Console.WriteLine("Hata: " + ex.Message);
+            }
         }
+    }
+
+    // Isim conf'ta herhangi bir turde var mi?
+    static bool NameExists(string key)
+    {
+        return aRecords.ContainsKey(key) || nsRecords.ContainsKey(key) || ptrRecords.ContainsKey(key);
     }
 
     // Gelen sorguyu cozer, cevabi hazirlar ve gonderir
@@ -87,6 +103,10 @@ class DNSServer
             int flags = (data[2] << 8) | data[3];
             int qdCount = (data[4] << 8) | data[5];
 
+            if ((flags & 0x8000) != 0)
+            {
+                return; // QR=1: bu bir cevap, sorgu degil
+            }
             if (qdCount < 1)
             {
                 return;
@@ -168,6 +188,12 @@ class DNSServer
                 answerPart.AddRange(ptrBytes);       // RDATA
                 shown = ptrName;
             }
+            else if (NameExists(key))
+            {
+                // Isim var ama istenen turde kayit yok (ornegin AAAA): NODATA
+                // RCODE=0, cevap sayisi 0
+                rcode = 0;
+            }
 
             // ---- Cevap paketi ----
             List<byte> resp = new List<byte>();
@@ -196,6 +222,10 @@ class DNSServer
             {
                 result = "NXDOMAIN (0 ans)";
             }
+            else if (answerCount == 0)
+            {
+                result = "NODATA (0 ans)";
+            }
             else
             {
                 result = shown + " (" + answerCount + " ans)";
@@ -207,6 +237,10 @@ class DNSServer
         catch (IndexOutOfRangeException)
         {
             // Bozuk/kisa paket, yok say
+        }
+        catch (ArgumentException)
+        {
+            // Bozuk isim uzunlugu vb., yok say
         }
     }
 
@@ -252,6 +286,10 @@ class DNSServer
         while (data[pos] != 0)
         {
             int len = data[pos];
+            if (len > 63)
+            {
+                throw new ArgumentException("gecersiz etiket uzunlugu");
+            }
             pos++;
             sb.Append(Encoding.ASCII.GetString(data, pos, len));
             sb.Append('.');
@@ -279,7 +317,14 @@ class DNSServer
         if (qtype == 1) return "A";
         if (qtype == 2) return "NS";
         if (qtype == 12) return "PTR";
+        if (qtype == 28) return "AAAA";
         return "QTYPE" + qtype;
+    }
+
+    static bool ValidIp(string s)
+    {
+        IPAddress tmp;
+        return IPAddress.TryParse(s, out tmp);
     }
 
     static void LoadConfig()
@@ -302,6 +347,7 @@ class DNSServer
             int eq = line.IndexOf('=');
             if (eq < 0)
             {
+                Console.WriteLine("Conf: gecersiz satir atlandi: " + line);
                 continue;
             }
 
@@ -310,33 +356,77 @@ class DNSServer
 
             if (key == "ip")
             {
-                ip = value;
+                if (ValidIp(value))
+                {
+                    ip = value;
+                }
+                else
+                {
+                    Console.WriteLine("Conf: gecersiz ip atlandi: " + value);
+                }
             }
             else if (key == "port")
             {
-                port = int.Parse(value);
+                int p;
+                if (int.TryParse(value, out p) && p > 0 && p < 65536)
+                {
+                    port = p;
+                }
+                else
+                {
+                    Console.WriteLine("Conf: gecersiz port atlandi: " + value);
+                }
             }
             else if (key == "a" || key == "ns" || key == "ptr")
             {
                 // "isim deger" seklinde iki parca
                 string[] parts = value.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length == 2)
+                if (parts.Length != 2)
                 {
-                    if (key == "a")
+                    Console.WriteLine("Conf: gecersiz kayit atlandi: " + line);
+                    continue;
+                }
+
+                if (key == "a")
+                {
+                    if (!ValidIp(parts[1]))
                     {
-                        aRecords[parts[0].ToLower()] = parts[1];
+                        Console.WriteLine("Conf: gecersiz A kaydi atlandi: " + line);
+                        continue;
                     }
-                    else if (key == "ns")
+                    aRecords[parts[0].ToLower()] = parts[1];
+                }
+                else if (key == "ns")
+                {
+                    nsRecords[parts[0].ToLower()] = parts[1];
+                }
+                else
+                {
+                    if (!ValidIp(parts[0]))
                     {
-                        nsRecords[parts[0].ToLower()] = parts[1];
+                        Console.WriteLine("Conf: gecersiz PTR kaydi atlandi: " + line);
+                        continue;
                     }
-                    else
-                    {
-                        // ptr=127.0.0.3 ns1.ex  ->  3.0.0.127.in-addr.arpa -> ns1.ex
-                        ptrRecords[ReverseName(parts[0]).ToLower()] = parts[1];
-                    }
+                    // ptr=127.0.0.3 ns1.ex  ->  3.0.0.127.in-addr.arpa -> ns1.ex
+                    ptrRecords[ReverseName(parts[0]).ToLower()] = parts[1];
                 }
             }
+        }
+    }
+
+    static void ShowRecords()
+    {
+        foreach (KeyValuePair<string, string> kv in nsRecords)
+        {
+            Console.WriteLine("NS  " + kv.Key + " -> " + kv.Value);
+        }
+        foreach (KeyValuePair<string, string> kv in aRecords)
+        {
+            Console.WriteLine("A   " + kv.Key + " -> " + kv.Value);
+        }
+        foreach (KeyValuePair<string, string> kv in ptrRecords)
+        {
+            Console.WriteLine("PTR " + kv.Key + " -> " + kv.Value);
         }
     }
 
@@ -355,6 +445,10 @@ class DNSServer
             if (line == "show ip")
             {
                 Console.WriteLine(ip);
+            }
+            else if (line == "show records")
+            {
+                ShowRecords();
             }
             else if (line.StartsWith("echo "))
             {
