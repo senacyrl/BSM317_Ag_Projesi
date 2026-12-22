@@ -1,5 +1,3 @@
-// HTTPServer.cs - BSM317 Bilgisayar Aglari Projesi, HTTP modulu (C# 5 uyumlu)
-// Kullanim: HTTPServer [IP adresi]
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -10,19 +8,16 @@ using System.Threading;
 
 class HTTPServer
 {
-    // ---------- 1) VARSAYILAN DEGERLER ----------
-    // Once bunlar gecerlidir, sonra .conf dosyasi, en son da arguman (IP) bunlari ezer.
     static string ip = "127.0.0.4";
     static int port = 80;
     static string root = "www";
     static string index = "index.html";
 
-    const int MaxHeaderBytes = 16384;   // Cok uzun istekleri reddetmek icin sinir
-    const int TimeoutMs = 60000;        // 60 sn veri gelmezse baglanti kapatilir
+    const int MaxHeaderBytes = 16384;   
+    const int TimeoutMs = 60000;        
 
     static readonly object consoleLock = new object();
 
-    // ---------- 2) PROGRAMIN BASLANGICI ----------
     static int Main(string[] args)
     {
         LoadConfig();
@@ -37,11 +32,9 @@ class HTTPServer
         }
         ip = address.ToString();
 
-        // Goreli "www" yolunu, programin bulundugu klasore gore tam yola cevir
         root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, root));
         root = root.TrimEnd('\\', '/');
 
-        // TCP soketini ac ve dinlemeye basla
         TcpListener listener = new TcpListener(address, port);
         try
         {
@@ -54,7 +47,6 @@ class HTTPServer
         }
         Console.WriteLine("HTTP listening on " + ip + ":" + port + " (Root: " + root + ")");
 
-        // Istemcileri ayri bir thread bekler; ana thread klavye komutlarini okur
         Thread acceptThread = new Thread(delegate() { AcceptLoop(listener); });
         acceptThread.IsBackground = true;
         acceptThread.Start();
@@ -63,7 +55,6 @@ class HTTPServer
         return 0;
     }
 
-    // ---------- 3) KONFIGURASYON DOSYASI ----------
     static void LoadConfig()
     {
         string file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "HTTPServer.conf");
@@ -76,7 +67,7 @@ class HTTPServer
         {
             string line = raw.Trim();
             int eq = line.IndexOf('=');
-            if (line.StartsWith("#") || eq < 0) continue;   // yorum ya da bos satir
+            if (line.StartsWith("#") || eq < 0) continue;
 
             string key = line.Substring(0, eq).Trim().ToLowerInvariant();
             string value = line.Substring(eq + 1).Trim();
@@ -89,7 +80,6 @@ class HTTPServer
         }
     }
 
-    // ---------- 4) HOST KOMUTLARI (show ip, echo, exit, quit) ----------
     static void CommandLoop()
     {
         while (true)
@@ -108,20 +98,17 @@ class HTTPServer
         }
     }
 
-    // ---------- 5) BAGLANTI KABULU ----------
     static void AcceptLoop(TcpListener listener)
     {
         while (true)
         {
             TcpClient client = listener.AcceptTcpClient();
-            // Her istemci icin ayri thread: biri yavassa digerleri beklemez
             Thread t = new Thread(delegate() { HandleClient(client); });
             t.IsBackground = true;
             t.Start();
         }
     }
 
-    // ---------- 6) BIR ISTEMCIYE HIZMET ----------
     static void HandleClient(TcpClient client)
     {
         try
@@ -135,7 +122,6 @@ class HTTPServer
 
                 HandleRequest(stream, remote);
 
-                // Cevap bitti: gonderme yonunu kapat, istemcinin kalan verisini kisa sure oku
                 client.Client.Shutdown(SocketShutdown.Send);
                 client.ReceiveTimeout = 1000;
                 byte[] rest = new byte[1024];
@@ -143,19 +129,16 @@ class HTTPServer
                 while (limit-- > 0 && stream.Read(rest, 0, rest.Length) > 0) { }
             }
         }
-        catch (IOException) { }       // istemci baglantiyi kesti ya da zaman asimi
+        catch (IOException) { }
         catch (SocketException) { }
         catch (Exception ex) { Log("HTTP hata: " + ex.Message); }
     }
-
-    // ---------- 7) HTTP REQUEST'IN COZUMLENMESI ----------
     static void HandleRequest(NetworkStream stream, string remote)
     {
         int total = 0;
 
-        // Ilk satir: METOT HEDEF SURUM   ornek: GET /index.html HTTP/1.1
         string requestLine = ReadLine(stream, ref total);
-        if (requestLine == null && total == 0) return;   // hic veri gondermeden kapatti
+        if (requestLine == null && total == 0) return;
 
         string[] parts = requestLine == null ? new string[0] : requestLine.Split(' ');
         if (parts.Length != 3 || !IsMethodName(parts[0]) || !parts[1].StartsWith("/")
@@ -168,9 +151,8 @@ class HTTPServer
         string method = parts[0];
         string target = parts[1];
         string version = parts[2];
-        bool sendBody = method != "HEAD";                // HEAD cevabinda govde olmaz
+        bool sendBody = method != "HEAD";
 
-        // Header satirlari: "Ad: deger". Bos satir gelince header'lar biter.
         Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool valid = true;
         while (true)
@@ -182,7 +164,6 @@ class HTTPServer
             if (colon <= 0 || line.IndexOf(' ', 0, colon) >= 0) { valid = false; break; }
             headers[line.Substring(0, colon)] = line.Substring(colon + 1).Trim();
         }
-        // HTTP/1.1'de Host header'i zorunludur
         if (version == "HTTP/1.1" && !headers.ContainsKey("Host")) valid = false;
 
         string info = "HTTP " + method + " " + target + " from " + remote + " -> ";
@@ -212,7 +193,6 @@ class HTTPServer
         Log(info + "200 (" + (sendBody ? body.Length : 0) + " bytes)");
     }
 
-    // TCP akisindan satir sonuna (\n) kadar okur. Baglanti biterse ya da sinir asilirsa null doner.
     static string ReadLine(NetworkStream stream, ref int total)
     {
         StringBuilder sb = new StringBuilder();
@@ -234,23 +214,21 @@ class HTTPServer
         return true;
     }
 
-    // ---------- 8) ISTENEN ADRESI DOSYAYA CEVIRME ----------
     static string FindFile(string target)
     {
         try
         {
-            string path = target.Split('?')[0];                  // ?a=b kismini at
-            path = Uri.UnescapeDataString(path).TrimStart('/');   // %20 -> bosluk
+            string path = target.Split('?')[0];
+            path = Uri.UnescapeDataString(path).TrimStart('/');
             string full = Path.GetFullPath(Path.Combine(root, path));
 
-            // Guvenlik: "/../gizli.txt" gibi isteklerle root disina cikilamaz
             string prefix = root + Path.DirectorySeparatorChar;
             if (!(full + Path.DirectorySeparatorChar).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
 
-            if (Directory.Exists(full)) full = Path.Combine(full, index);   // "/" -> index.html
+            if (Directory.Exists(full)) full = Path.Combine(full, index);
             return File.Exists(full) ? full : null;
         }
-        catch (ArgumentException) { return null; }       // dosya adinda gecersiz karakter
+        catch (ArgumentException) { return null; }
         catch (NotSupportedException) { return null; }
         catch (PathTooLongException) { return null; }
     }
@@ -273,18 +251,17 @@ class HTTPServer
         }
     }
 
-    // ---------- 9) HTTP RESPONSE'UN HAZIRLANMASI ----------
     static void SendResponse(NetworkStream stream, int code, string reason,
                              string contentType, byte[] body, bool sendBody)
     {
         string header =
-            "HTTP/1.1 " + code + " " + reason + "\r\n" +                 // durum satiri
+            "HTTP/1.1 " + code + " " + reason + "\r\n" +
             "Date: " + DateTime.UtcNow.ToString("R") + "\r\n" +
             "Server: BSM317-HTTPServer\r\n" +
-            "Content-Type: " + contentType + "\r\n" +                    // icerigin turu
-            "Content-Length: " + body.Length + "\r\n" +                  // govdenin bayt sayisi
-            "Connection: close\r\n" +                                    // cevaptan sonra kapat
-            "\r\n";                                                      // bos satir: header bitti
+            "Content-Type: " + contentType + "\r\n" +
+            "Content-Length: " + body.Length + "\r\n" + 
+            "Connection: close\r\n" +     
+            "\r\n";      
         byte[] headerBytes = Encoding.ASCII.GetBytes(header);
         stream.Write(headerBytes, 0, headerBytes.Length);
         if (sendBody) stream.Write(body, 0, body.Length);
@@ -297,7 +274,6 @@ class HTTPServer
         SendResponse(stream, code, reason, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(html), sendBody);
     }
 
-    // ---------- 10) OLAYLARI EKRANA YAZMA ----------
     static void Log(string message)
     {
         lock (consoleLock)
