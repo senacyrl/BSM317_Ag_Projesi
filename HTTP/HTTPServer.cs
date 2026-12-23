@@ -17,8 +17,8 @@ class HTTPServer
     static string root = "www";
     static string index = "index.html";
 
-    const int MaxHeaderBytes = 16384;   // Cok uzun istekleri reddetmek icin sinir
-    const int TimeoutMs = 60000;        // 60 sn veri gelmezse baglanti kapatilir
+    const int MaxHeaderBytes = 16384;
+    const int TimeoutMs = 60000;
 
     static readonly object consoleLock = new object();
 
@@ -41,7 +41,6 @@ class HTTPServer
         root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, root));
         root = root.TrimEnd('\\', '/');
 
-        // TCP soketini ac ve dinlemeye basla
         TcpListener listener = new TcpListener(address, port);
         try
         {
@@ -54,7 +53,6 @@ class HTTPServer
         }
         Console.WriteLine("HTTP listening on " + ip + ":" + port + " (Root: " + root + ")");
 
-        // Istemcileri ayri bir thread bekler; ana thread klavye komutlarini okur
         Thread acceptThread = new Thread(delegate() { AcceptLoop(listener); });
         acceptThread.IsBackground = true;
         acceptThread.Start();
@@ -143,7 +141,7 @@ class HTTPServer
                 while (limit-- > 0 && stream.Read(rest, 0, rest.Length) > 0) { }
             }
         }
-        catch (IOException) { }       // istemci baglantiyi kesti ya da zaman asimi
+        catch (IOException) { }
         catch (SocketException) { }
         catch (Exception ex) { Log("HTTP hata: " + ex.Message); }
     }
@@ -168,7 +166,7 @@ class HTTPServer
         string method = parts[0];
         string target = parts[1];
         string version = parts[2];
-        bool sendBody = method != "HEAD";                // HEAD cevabinda govde olmaz
+        bool sendBody = method != "HEAD"; 
 
         // Header satirlari: "Ad: deger". Bos satir gelince header'lar biter.
         Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -243,7 +241,6 @@ class HTTPServer
             path = Uri.UnescapeDataString(path).TrimStart('/');   // %20 -> bosluk
             string full = Path.GetFullPath(Path.Combine(root, path));
 
-            // Guvenlik: "/../gizli.txt" gibi isteklerle root disina cikilamaz
             string prefix = root + Path.DirectorySeparatorChar;
             if (!(full + Path.DirectorySeparatorChar).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
 
